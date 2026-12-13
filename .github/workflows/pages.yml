@@ -81,7 +81,7 @@ jobs:
           if not (dist / "revoked.json").is_file():
               (dist / "revoked.json").write_text("[]", encoding="utf-8")
           (dist / ".nojekyll").write_text("", encoding="utf-8")
-          print("Built static site in dist/")
+          print("Verified application entry point and built static site in dist/")
           PY
 
       - name: Configure GitHub Pages
