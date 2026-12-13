@@ -1,0 +1,96 @@
+name: Publish HAX_NON_ROOT to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'موقع جديد.zip'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: true
+
+jobs:
+  build-and-deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate and extract site archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f 'موقع جديد.zip' || { echo 'Upload موقع جديد.zip to the repository root first.'; exit 1; }
+          unzip -t 'موقع جديد.zip'
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          archive = Path("موقع جديد.zip")
+          dist = Path("dist")
+          root = "hax-nonroot-site/"
+          dist.mkdir(exist_ok=True)
+
+          with ZipFile(archive) as z:
+              names = z.namelist()
+              if root + "index.html" not in names:
+                  raise SystemExit("Archive does not contain hax-nonroot-site/index.html")
+              for item in names:
+                  if not item.startswith(root) or item.endswith("/"):
+                      continue
+                  relative = item[len(root):]
+                  target = (dist / relative).resolve()
+                  if dist.resolve() not in target.parents:
+                      raise SystemExit(f"Unsafe archive path: {item}")
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  target.write_bytes(z.read(item))
+
+          index = dist / "index.html"
+          html = index.read_text(encoding="utf-8")
+          replacements = {
+              'href="/favicon.png"': 'href="./favicon.png"',
+              'href="/logo.png"': 'href="./logo.png"',
+              'content="/og.png"': 'content="./og.png"',
+              'src="/assets/': 'src="./assets/',
+              'href="/assets/': 'href="./assets/',
+          }
+          for old, new in replacements.items():
+              html = html.replace(old, new)
+          index.write_text(html, encoding="utf-8")
+
+          js_files = list((dist / "assets").glob("*.js"))
+          if not js_files:
+              raise SystemExit("No JavaScript bundle found in archive")
+          for js_file in js_files:
+              source = js_file.read_text(encoding="utf-8")
+              source = source.replace('fetch(`/revoked.json`', 'fetch(`./revoked.json`')
+              source = source.replace('src:`/logo.png`', 'src:`./logo.png`')
+              js_file.write_text(source, encoding="utf-8")
+
+          if not (dist / "revoked.json").is_file():
+              (dist / "revoked.json").write_text("[]", encoding="utf-8")
+          (dist / ".nojekyll").write_text("", encoding="utf-8")
+          print("Built static site in dist/")
+          PY
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
